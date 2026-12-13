@@ -6,7 +6,7 @@ const CURS = ['UAH', 'USD', 'EUR'];
 const TYPES = { cash: 'Готівка', card: 'Картки', saving: 'Накопичення', invest: 'Інвестиції' };
 const TYPE_ICON = { cash: 'cash', card: 'card', saving: 'piggy', invest: 'trend' };
 const isSav = a => a && (a.type === 'saving' || a.type === 'invest');
-const inTotal = a => a.inTotal !== false;
+const inTotal = a => isSav(a) || a.inTotal !== false; // накопичення на головному екрані не рахуються взагалі
 const MONTHS = ['Січень','Лютий','Березень','Квітень','Травень','Червень','Липень','Серпень','Вересень','Жовтень','Листопад','Грудень'];
 const MSHORT = ['січ','лют','бер','квіт','трав','черв','лип','серп','вер','жовт','лист','груд'];
 const DAYS = ['Неділя','Понеділок','Вівторок','Середа','Четвер','Пʼятниця','Субота'];
@@ -339,8 +339,10 @@ const emptyIco = n => `<div class="e">${ico(n)}</div>`;
 /* ================= Екрани ================= */
 function viewTx() {
   const list = monthTx().sort(byDateDesc);
-  const total = totalUAH(S.accounts.filter(inTotal));
-  const exp = sumType(list, 'expense');
+  const total = totalUAH(mainAccs().filter(inTotal)); // без накопичень та інвестицій
+  const exp = sumType(list, 'expense'), inc = sumType(list, 'income');
+  // довгі суми — трохи менший шрифт, щоб усі три вмістились
+  const sumLen = fmt(total).length + fmt(exp).length + fmt(inc).length;
   const byDay = {};
   for (const t of list) (byDay[t.date] ||= []).push(t);
   const days = Object.keys(byDay).sort().reverse().map(d => {
@@ -354,9 +356,10 @@ function viewTx() {
   return `
   <header class="top"><button class="icon-btn" data-act="settings" aria-label="Налаштування">${ICON.menu}</button>
     <h1>Менеджер фінансів</h1><button class="icon-btn" data-act="today" aria-label="Поточний місяць">${ICON.cal}</button></header>
-  <div class="summary">${monthPick()}
-    <div class="sum-cell"><span>Загальний баланс</span><b>${fmt(total)}</b></div>
+  <div class="summary ${sumLen > 31 ? 'xs' : sumLen > 25 ? 'sm' : ''}">${monthPick()}
+    <div class="sum-cell"><span>Баланс</span><b class="${total < 0 ? 'red' : ''}">${fmt(total)}</b></div>
     <div class="sum-cell"><span>Витрати</span><b>${fmt(exp)}</b></div>
+    <div class="sum-cell"><span>Доходи</span><b class="${inc ? 'green' : ''}">${fmt(inc)}</b></div>
   </div>
   ${backupBanner()}
   <div class="list">${days || empty}</div>`;
@@ -744,7 +747,7 @@ function openAccount(id) {
   setSheet('acc', `
     <div class="sheet-head"><button class="link" data-act="closeSheet" style="justify-self:start">Закрити</button><b>${esc(a.name)}</b><button class="link" data-act="editAccount" data-id="${id}">Змінити</button></div>
     <div class="acc-hero"><div class="acc-ic lg">${ico(a.icon)}</div><div class="big ${b < 0 ? 'red' : ''}">${fmt(b)} ${CUR[a.currency]}</div>
-      ${a.currency !== 'UAH' ? `<div class="muted">≈ ${uah(toUAH(b, a.currency))}</div>` : ''}<div class="muted small">${TYPES[a.type]}${inTotal(a) ? '' : ' · не враховується в загальному балансі'}</div></div>
+      ${a.currency !== 'UAH' ? `<div class="muted">≈ ${uah(toUAH(b, a.currency))}</div>` : ''}<div class="muted small">${TYPES[a.type]}${inTotal(a) ? '' : ' · не враховується в балансі'}</div></div>
     ${p ? `<div class="row2"><div class="mini"><span>Вкладено</span><b>${fmt(p.contrib)} ${CUR[a.currency]}</b></div>
       <div class="mini"><span>Прибуток</span><b class="${p.profit >= 0 ? 'green' : 'red'}">${sgn(p.profit)}${fmt(p.profit)} ${CUR[a.currency]}</b><div class="small ${p.profit >= 0 ? 'green' : 'red'}">${sgn(p.pct)}${fmt(p.pct)}%</div></div></div>
       <div class="mini annual"><span>Дохідність, % річних</span><div class="flex"><b class="${annualCls(p.annual)}">${annualTxt(p.annual)}</b>
@@ -779,8 +782,8 @@ function drawAccForm() {
     <div class="hint">${sav ? 'Сума, яку ви вже внесли. Поточну вартість потім вкажете кнопкою «Вартість».' : 'Залишок на рахунку до першої операції в програмі'}</div>
     ${sav ? `<label class="field"><span>Дата першого внеску</span><input type="date" id="a-start" value="${AF.startDate || (AF.id ? accStart(AF) : todayStr())}"></label>
     <div class="hint">Потрібна, щоб порахувати % річних</div>` : ''}
-    <label class="field"><span>Враховувати в загальному балансі</span><input type="checkbox" id="a-total" class="switch" ${AF.inTotal ? 'checked' : ''}></label>
-    <div class="hint">Вимкніть, щоб ця сума не додавалась до «Загального балансу» на головному екрані</div>
+    ${sav ? '' : `<label class="field"><span>Враховувати в балансі</span><input type="checkbox" id="a-total" class="switch" ${AF.inTotal ? 'checked' : ''}></label>
+    <div class="hint">Вимкніть, щоб ця сума не додавалась до балансу на головному екрані</div>`}
     <div class="field-label">Іконка</div>
     <div class="emoji-grid">${ACC_ICONS.map(n => `<button data-act="accIcon" data-v="${n}" class="${AF.icon === n ? 'on' : ''}">${ico(n)}</button>`).join('')}</div>
     <button class="btn primary" data-act="saveAccount" style="margin-top:16px">Зберегти</button>

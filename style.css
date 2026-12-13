@@ -26,7 +26,7 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke
 .icon-btn:active{background:var(--card2)}
 
 /* підсумок на головній */
-.summary{display:grid;grid-template-columns:auto 1fr 1fr;gap:12px;align-items:center;padding:4px 14px 14px;border-bottom:1px solid var(--line)}
+.summary{display:grid;grid-template-columns:repeat(4,auto);justify-content:space-between;gap:8px;align-items:center;padding:4px 14px 14px;border-bottom:1px solid var(--line)}
 .month-pick{display:flex;align-items:center;background:var(--card2);border-radius:12px}
 .month-pick button{width:24px;height:48px;color:var(--muted);font-size:22px;text-align:center}
 .month-pick .m{text-align:center;min-width:40px;line-height:1.15}
@@ -34,7 +34,9 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke
 .month-pick b{font-size:15px;font-weight:600}
 .sum-cell{min-width:0}
 .sum-cell span{display:block;color:var(--muted);font-size:13px;margin-bottom:3px;white-space:nowrap}
-.sum-cell b{font-size:18px;font-weight:600;white-space:nowrap;display:block;overflow:hidden;text-overflow:ellipsis}
+.sum-cell b{font-size:17px;font-weight:600;white-space:nowrap;display:block}
+.summary.sm .sum-cell b{font-size:15px}
+.summary.xs .sum-cell b{font-size:13px}
 
 .invest-strip{display:flex;align-items:center;gap:12px;margin:12px 14px 4px;padding:10px 12px;width:calc(100% - 28px);
   background:linear-gradient(135deg,#2c2510,#1c1c1e 70%);border:1px solid #3b3319;border-radius:14px}
