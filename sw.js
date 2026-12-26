@@ -1,5 +1,5 @@
 // Кеш для роботи без інтернету. Змініть версію після оновлення файлів.
-const CACHE = 'fm-v11';
+const CACHE = 'fm-v12';
 
 // Натискання на сповіщення — відкрити програму
 self.addEventListener('notificationclick', e => {

@@ -659,6 +659,20 @@ if (window.visualViewport) {
 }
 
 /* ---------- Операція ---------- */
+function parseTxAmount(value) {
+  const terms = String(value).replace(/\s/g, '').replace(/,/g, '.').replace(/−/g, '-').split(/(?=[+-])/);
+  let total = 0;
+  for (const term of terms) {
+    if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(term)) return NaN;
+    total += Number(term);
+  }
+  return Number.isFinite(r2(total)) ? total : NaN;
+}
+function txAmountPreview(value) {
+  if (!/[+−-]/.test(value.trim().slice(1))) return '';
+  const total = parseTxAmount(value);
+  return Number.isFinite(total) ? '= ' + fmt(total) : '';
+}
 function openTx(id, preset = {}) {
   resetForms();
   if (!S.accounts.length) { toast('Спочатку додайте рахунок'); return openAccountForm(null, 'card'); }
@@ -688,7 +702,12 @@ function drawTx(focus) {
     ${isAdj ? `<div class="center muted">${isSav(from) ? 'Зміна балансу' : 'Коригування балансу'} (може бути мінусом)</div>
       ${isSav(from) ? `<label class="field"><span>Це внесок, а не прибуток</span><input type="checkbox" id="f-contrib" class="switch" ${F.contrib ? 'checked' : ''}></label>` : ''}`
       : `<div class="seg">${Object.keys(T).map(k => `<button data-act="txType" data-type="${k}" class="${F.type === k ? 'on' : ''}">${T[k]}</button>`).join('')}</div>`}
-    <div class="amount-box ${F.type}"><input id="f-amount" inputmode="decimal" placeholder="0" value="${esc(F.amountStr)}" autocomplete="off"><span>${CUR[amtCur]}</span></div>
+    <div class="tx-amount">
+      <button type="button" class="amount-op" data-act="txAmountOp" data-op="-" aria-label="Відняти">−</button>
+      <div class="amount-box ${F.type}"><input id="f-amount" inputmode="decimal" aria-label="Сума" placeholder="0" value="${esc(F.amountStr)}" autocomplete="off"><span>${CUR[amtCur]}</span></div>
+      <button type="button" class="amount-op" data-act="txAmountOp" data-op="+" aria-label="Додати">+</button>
+    </div>
+    <output id="f-amount-preview" for="f-amount">${txAmountPreview(F.amountStr)}</output>
     ${isT ? `
       <label class="field"><span>Звідки</span><select id="f-acc"><option value="" ${external ? 'selected' : ''}>Ззовні (без списання)</option>${opts(F.accountId)}</select></label>
       ${external ? '<div class="hint">Гроші просто додадуться на рахунок, ні з якого рахунку не спишуться</div>' : ''}
@@ -703,15 +722,24 @@ function drawTx(focus) {
     ${F.id ? '<button class="btn danger" data-act="delTx">Видалити операцію</button>' : ''}`,
     focus ? sh => sh.querySelector('#f-amount').focus() : null);
 }
+function insertTxAmountOp(op) {
+  const input = $('#f-amount');
+  const start = input.selectionStart;
+  const end = input.selectionEnd;
+  input.focus();
+  input.setRangeText(op, start, end, 'end');
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
 function syncToAmount() {
   if (!F || F.type !== 'transfer' || F.toTouched) return;
   const a = acc(F.accountId), b = acc(F.toAccountId);
   if (!a || !b || a.currency === b.currency) return;
-  F.toAmountStr = str(num(F.amountStr) * rate(a.currency) / rate(b.currency));
+  F.toAmountStr = str(parseTxAmount(F.amountStr) * rate(a.currency) / rate(b.currency));
   const el = document.getElementById('f-toamount'); if (el) el.value = F.toAmountStr;
 }
 function saveTx() {
-  const amt = r2(num(F.amountStr));
+  const amt = r2(parseTxAmount(F.amountStr));
+  if (F.amountStr.trim() && Number.isNaN(amt)) return toast('Перевірте вираз у сумі');
   if (!amt || (F.type !== 'adjust' && amt < 0)) return toast('Введіть суму');
   const external = F.type === 'transfer' && !F.accountId;
   if (!external && !acc(F.accountId)) return toast('Оберіть рахунок');
@@ -1049,6 +1077,7 @@ const ACT = {
   add: () => openTx(null, tab === 'invest' && firstSav() ? { type: 'transfer', toAccountId: firstSav() } : {}),
   editTx: d => openTx(d.id),
   txType: d => { F.type = d.type; F.toTouched = false; syncToAmount(); drawTx(); },
+  txAmountOp: d => insertTxAmountOp(d.op),
   txCat: d => { F.categoryId = d.id; root.querySelectorAll('.cat').forEach(b => b.classList.toggle('on', b.dataset.id === d.id)); },
   saveTx: () => saveTx(),
   delTx: () => { if (confirm('Видалити операцію?')) { const d = F.date; S.tx = S.tx.filter(t => t.id !== F.id); save(); closeSheet(); render(); checkBudget(d); } },
@@ -1090,6 +1119,10 @@ const ACT = {
   reset: () => { if (confirm('Видалити ВСІ рахунки та операції? Це не можна скасувати.') && confirm('Точно? Радимо спершу зберегти резервну копію.')) { S = defaults(); save(); closeSheet(); render(); } },
 };
 
+// Кнопка оператора не забирає фокус у поля суми.
+document.addEventListener('mousedown', e => {
+  if (e.target.closest('[data-act="txAmountOp"]') && document.activeElement.id === 'f-amount') e.preventDefault();
+});
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
@@ -1099,7 +1132,11 @@ document.addEventListener('click', e => {
 document.addEventListener('input', e => {
   const t = e.target, id = t.id;
   if (F) {
-    if (id === 'f-amount') { F.amountStr = t.value; syncToAmount(); }
+    if (id === 'f-amount') {
+      F.amountStr = t.value;
+      $('#f-amount-preview').textContent = txAmountPreview(t.value);
+      syncToAmount();
+    }
     else if (id === 'f-toamount') { F.toAmountStr = t.value; F.toTouched = true; }
     else if (id === 'f-note') F.note = t.value;
     else if (id === 'f-date') F.date = t.value;
