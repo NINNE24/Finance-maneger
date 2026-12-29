@@ -145,6 +145,7 @@ function defaults() {
       c('Відсотки / дивіденди', 'percent', '#7ED957', 'income'), c('Інше', 'coins', '#8E8E93', 'income'),
     ],
     tx: [],
+    expenseLists: [],
     rates: { USD: 41.5, EUR: 48.5, updated: null, auto: true },
     budget: { total: 0, cats: {} },
     lastAccount: null,
@@ -162,6 +163,7 @@ function load() {
 function fix(s) {
   s.rates = Object.assign({ USD: 41.5, EUR: 48.5, updated: null, auto: true }, s.rates || {});
   s.tx = Array.isArray(s.tx) ? s.tx : [];
+  s.expenseLists = Array.isArray(s.expenseLists) ? s.expenseLists : [];
   s.categories = Array.isArray(s.categories) ? s.categories : defaults().categories;
   // старі емодзі → нові іконки
   s.categories.forEach(c => { if (!ICONS[c.icon]) c.icon = EMOJI_MAP[c.icon] || 'dots'; });
@@ -189,6 +191,8 @@ let tab = 'tx', chartKind = 'expense', B = {};
 
 const acc = id => S.accounts.find(a => a.id === id);
 const cat = id => S.categories.find(c => c.id === id) || NOCAT;
+const expenseList = id => S.expenseLists.find(list => list.id === id);
+const NEW_EXPENSE_LIST = 'new';
 const rate = c => c === 'UAH' ? 1 : (+S.rates[c] || 1);
 const toUAH = (v, c) => v * rate(c);
 const txUAH = t => toUAH(t.amount, acc(t.accountId)?.currency || 'UAH');
@@ -297,9 +301,10 @@ function txRow(t) {
       <div class="a ${t.amount >= 0 ? 'green' : 'red'}">${sgn(t.amount)}${money(t.amount, cur)}</div></button>`;
   }
   const c = cat(t.categoryId), inc = t.type === 'income';
+  const listName = inc ? '' : expenseList(t.expenseListId)?.name;
   return `<button class="tx" data-act="editTx" data-id="${t.id}">
     <div class="ic" style="background:${c.color}">${ico(c.icon)}</div>
-    <div class="t grow"><b>${esc(c.name)}</b><small>${esc(a?.name || '')}${t.note ? ' · ' + esc(t.note) : ''}</small></div>
+    <div class="t grow"><b>${esc(c.name)}</b><small>${[a?.name, listName, t.note].filter(Boolean).map(esc).join(' · ')}</small></div>
     <div class="a ${inc ? 'green' : ''}">${inc ? '+' : '-'}${money(t.amount, cur)}</div></button>`;
 }
 
@@ -336,6 +341,16 @@ function legend(items, total) {
 }
 const emptyIco = n => `<div class="e">${ico(n)}</div>`;
 
+function txDays(list, showYear = false) {
+  const byDay = {};
+  for (const t of list) (byDay[t.date] ||= []).push(t);
+  return Object.keys(byDay).sort().reverse().map(d => {
+    const ts = byDay[d], e = sumType(ts, 'expense'), i = sumType(ts, 'income'), dt = parseD(d);
+    return `<div class="day"><span>${dt.getDate()} ${MSHORT[dt.getMonth()]}.${showYear ? ' ' + dt.getFullYear() : ''} &nbsp;<span class="dim">${DAYS[dt.getDay()]}</span></span>
+      <span>${e ? 'Витрати: ' + fmt(e) : ''}${e && i ? ' &nbsp; ' : ''}${i ? 'Доходи: ' + fmt(i) : ''}</span></div>${ts.map(txRow).join('')}`;
+  }).join('');
+}
+
 /* ================= Екрани ================= */
 function viewTx() {
   const list = monthTx().sort(byDateDesc);
@@ -343,13 +358,6 @@ function viewTx() {
   const exp = sumType(list, 'expense'), inc = sumType(list, 'income');
   // довгі суми — трохи менший шрифт, щоб усі три вмістились
   const sumLen = fmt(total).length + fmt(exp).length + fmt(inc).length;
-  const byDay = {};
-  for (const t of list) (byDay[t.date] ||= []).push(t);
-  const days = Object.keys(byDay).sort().reverse().map(d => {
-    const ts = byDay[d], e = sumType(ts, 'expense'), i = sumType(ts, 'income'), dt = parseD(d);
-    return `<div class="day"><span>${dt.getDate()} ${MSHORT[dt.getMonth()]}. &nbsp;<span class="dim">${DAYS[dt.getDay()]}</span></span>
-      <span>${e ? 'Витрати: ' + fmt(e) : ''}${e && i ? ' &nbsp; ' : ''}${i ? 'Доходи: ' + fmt(i) : ''}</span></div>${ts.map(txRow).join('')}`;
-  }).join('');
   const empty = S.tx.length === 0
     ? `<div class="empty">${emptyIco('wave')}<b>Вітаю!</b><br>1. У вкладці «Рахунки» вкажіть залишки на своїх рахунках.<br>2. Натисніть <b>+</b>, щоб додати першу витрату.</div>`
     : `<div class="empty">${emptyIco('calendar')}У ${MONTHS[VM.m].toLowerCase()} операцій немає</div>`;
@@ -362,7 +370,8 @@ function viewTx() {
     <div class="sum-cell"><span>Доходи</span><b class="${inc ? 'green' : ''}">${fmt(inc)}</b></div>
   </div>
   ${backupBanner()}
-  <div class="list">${days || empty}</div>`;
+  <button class="btn mx expense-lists-entry" data-act="expenseLists">Списки витрат${ICON.chev}</button>
+  <div class="list">${txDays(list) || empty}</div>`;
 }
 
 function chartsHead() {
@@ -673,13 +682,14 @@ function txAmountPreview(value) {
   const total = parseTxAmount(value);
   return Number.isFinite(total) ? '= ' + fmt(total) : '';
 }
-function openTx(id, preset = {}) {
+function openTx(id, preset = {}, returnToListId = null) {
   resetForms();
   if (!S.accounts.length) { toast('Спочатку додайте рахунок'); return openAccountForm(null, 'card'); }
   const t = id ? S.tx.find(x => x.id === id) : null;
   const defAcc = (acc(S.lastAccount) && S.lastAccount) || (S.accounts.find(a => !isSav(a)) || S.accounts[0]).id;
   F = t ? { ...t, accountId: t.accountId || '', amountStr: str(t.type === 'transfer' && !t.accountId ? (t.toAmount ?? t.amount) : t.amount), toAmountStr: str(t.toAmount), toTouched: true }
     : { id: null, type: 'expense', amountStr: '', categoryId: null, accountId: defAcc, toAccountId: null, toAmountStr: '', date: todayStr(), note: '', toTouched: false, ...preset };
+  F.returnToListId = returnToListId;
   if (F.type === 'transfer' && F.accountId && F.accountId === F.toAccountId) F.accountId = (S.accounts.find(a => a.id !== F.toAccountId && !isSav(a)) || {}).id || F.accountId;
   drawTx(!id);
 }
@@ -698,7 +708,7 @@ function drawTx(focus) {
   const T = { expense: 'Витрата', income: 'Дохід', transfer: 'Переказ' };
   const amtCur = external ? (to?.currency || 'UAH') : (from?.currency || 'UAH');
   setSheet('tx', `
-    <div class="sheet-head"><button class="link" data-act="closeSheet" style="justify-self:start">Скасувати</button><b>${F.id ? 'Редагування' : 'Нова операція'}</b><button class="link strong" data-act="saveTx">Готово</button></div>
+    <div class="sheet-head"><button class="link" data-act="returnFromTx" style="justify-self:start">Скасувати</button><b>${F.id ? 'Редагування' : 'Нова операція'}</b><button class="link strong" data-act="saveTx">Готово</button></div>
     ${isAdj ? `<div class="center muted">${isSav(from) ? 'Зміна балансу' : 'Коригування балансу'} (може бути мінусом)</div>
       ${isSav(from) ? `<label class="field"><span>Це внесок, а не прибуток</span><input type="checkbox" id="f-contrib" class="switch" ${F.contrib ? 'checked' : ''}></label>` : ''}`
       : `<div class="seg">${Object.keys(T).map(k => `<button data-act="txType" data-type="${k}" class="${F.type === k ? 'on' : ''}">${T[k]}</button>`).join('')}</div>`}
@@ -715,6 +725,14 @@ function drawTx(focus) {
       ${diff ? `<label class="field"><span>Зараховано, ${CUR[to.currency]}</span><input id="f-toamount" inputmode="decimal" placeholder="0" value="${esc(F.toAmountStr)}"></label>
         <div class="hint">Розраховано за курсом, можна змінити на фактичну суму</div>` : ''}`
     : `<label class="field"><span>Рахунок</span><select id="f-acc">${opts(F.accountId)}</select></label>
+      ${F.type === 'expense' ? `
+        <label class="field"><span>Список витрат</span><select id="f-expense-list">
+          <option value="">Без списку</option>
+          ${S.expenseLists.map(list => `<option value="${esc(list.id)}" ${F.expenseListId === list.id ? 'selected' : ''}>${esc(list.name)}</option>`).join('')}
+          <option value="${NEW_EXPENSE_LIST}" ${F.expenseListId === NEW_EXPENSE_LIST ? 'selected' : ''}>＋ Новий список</option>
+        </select></label>
+        <label class="field expense-list-name" ${F.expenseListId === NEW_EXPENSE_LIST ? '' : 'hidden'}><span>Назва списку</span>
+          <input id="f-expense-list-name" maxlength="80" value="${esc(F.expenseListName || '')}" placeholder="Подорож"></label>` : ''}
       ${isAdj ? '' : `<div class="cat-grid">${cats.map(c => `<button class="cat ${c.id === F.categoryId ? 'on' : ''}" data-act="txCat" data-id="${c.id}"><i style="background:${c.color}">${ico(c.icon)}</i><span>${esc(c.name)}</span></button>`).join('')}</div>`}`}
     <label class="field"><span>Дата</span><input type="date" id="f-date" value="${F.date}"></label>
     <label class="field"><span>Коментар</span><input id="f-note" value="${esc(F.note || '')}" placeholder="Необовʼязково"></label>
@@ -749,6 +767,21 @@ function saveTx() {
     if (!F.categoryId) return toast('Оберіть категорію');
     rec.categoryId = F.categoryId;
   }
+  if (F.type === 'expense') {
+    if (F.expenseListId === NEW_EXPENSE_LIST) {
+      const name = (F.expenseListName || '').trim();
+      if (!name) return toast('Введіть назву списку');
+      const normalizedName = name.toLocaleLowerCase('uk-UA');
+      let list = S.expenseLists.find(list => list.name.toLocaleLowerCase('uk-UA') === normalizedName);
+      if (!list) {
+        list = { id: uid(), name };
+        S.expenseLists.push(list);
+      }
+      rec.expenseListId = list.id;
+    } else if (expenseList(F.expenseListId)) {
+      rec.expenseListId = F.expenseListId;
+    }
+  }
   if (F.type === 'transfer') {
     const to = acc(F.toAccountId);
     if (!to) return toast('Оберіть, куди переказати');
@@ -761,8 +794,40 @@ function saveTx() {
   if (i >= 0) S.tx[i] = rec; else S.tx.push(rec);
   if (F.type !== 'adjust' && rec.accountId && !isSav(acc(rec.accountId))) S.lastAccount = rec.accountId;
   if (!F.id) { const d = parseD(rec.date); VM = { y: d.getFullYear(), m: d.getMonth() }; }
-  save(); closeSheet(); render();
+  save(); returnFromTx(); render();
   if (!checkBudget(rec.date)) toast('Збережено ✓');
+}
+
+/* ---------- Списки витрат ---------- */
+function openExpenseLists() {
+  resetForms();
+  const totals = new Map();
+  for (const t of S.tx) {
+    if (t.type === 'expense' && t.expenseListId) {
+      totals.set(t.expenseListId, (totals.get(t.expenseListId) || 0) + txUAH(t));
+    }
+  }
+  setSheet('expense-lists', `
+    <div class="sheet-head"><span></span><b>Списки витрат</b><button class="link strong" data-act="closeSheet">Закрити</button></div>
+    ${S.expenseLists.length ? `<div class="section flat">${S.expenseLists.map(list => `
+      <button class="acc-row" data-act="expenseList" data-id="${esc(list.id)}"><b class="grow">${esc(list.name)}</b>
+        <span class="a">${uah(totals.get(list.id) || 0)}</span>${ICON.chev}</button>`).join('')}</div>`
+      : '<div class="empty">Щоб створити список, виберіть «Новий список» під час додавання витрати.</div>'}`);
+}
+function openExpenseList(id) {
+  const list = expenseList(id);
+  if (!list) return openExpenseLists();
+  resetForms();
+  const txs = S.tx.filter(t => t.type === 'expense' && t.expenseListId === id).sort(byDateDesc);
+  setSheet('expense-list', `
+    <div class="sheet-head expense-list-head"><button class="link" data-act="expenseLists">Назад</button><b>${esc(list.name)}</b><button class="link" data-act="closeSheet">Закрити</button></div>
+    <div class="acc-hero"><span class="muted">Витрачено за весь час</span><div class="big">${uah(sumType(txs, 'expense'))}</div></div>
+    <button class="btn primary" data-act="addListExpense" data-id="${esc(id)}">Додати витрату</button>
+    <div class="expense-list-tx" data-expense-list-id="${esc(id)}">${txDays(txs, true) || '<div class="empty">У цьому списку ще немає витрат.</div>'}</div>`);
+}
+function returnFromTx() {
+  if (F?.returnToListId) openExpenseList(F.returnToListId);
+  else closeSheet();
 }
 
 /* ---------- Рахунок ---------- */
@@ -1075,12 +1140,16 @@ const ACT = {
   nextMonth: () => shiftMonth(1),
   today: () => { const n = new Date(); VM = { y: n.getFullYear(), m: n.getMonth() }; render(); },
   add: () => openTx(null, tab === 'invest' && firstSav() ? { type: 'transfer', toAccountId: firstSav() } : {}),
-  editTx: d => openTx(d.id),
+  editTx: (d, el) => openTx(d.id, {}, el.closest('[data-expense-list-id]')?.dataset.expenseListId),
+  expenseLists: () => openExpenseLists(),
+  expenseList: d => openExpenseList(d.id),
+  addListExpense: d => openTx(null, { expenseListId: d.id }, d.id),
+  returnFromTx: () => returnFromTx(),
   txType: d => { F.type = d.type; F.toTouched = false; syncToAmount(); drawTx(); },
   txAmountOp: d => insertTxAmountOp(d.op),
   txCat: d => { F.categoryId = d.id; root.querySelectorAll('.cat').forEach(b => b.classList.toggle('on', b.dataset.id === d.id)); },
   saveTx: () => saveTx(),
-  delTx: () => { if (confirm('Видалити операцію?')) { const d = F.date; S.tx = S.tx.filter(t => t.id !== F.id); save(); closeSheet(); render(); checkBudget(d); } },
+  delTx: () => { if (confirm('Видалити операцію?')) { const d = F.date; S.tx = S.tx.filter(t => t.id !== F.id); save(); returnFromTx(); render(); checkBudget(d); } },
   budgetView: () => { closeSheet(); tab = 'charts'; chartKind = 'budget'; const n = new Date(); VM = { y: n.getFullYear(), m: n.getMonth() }; render(); window.scrollTo(0, 0); },
   closeSheet: () => closeSheet(),
   settings: () => openSettings(),
@@ -1138,6 +1207,7 @@ document.addEventListener('input', e => {
       syncToAmount();
     }
     else if (id === 'f-toamount') { F.toAmountStr = t.value; F.toTouched = true; }
+    else if (id === 'f-expense-list-name') F.expenseListName = t.value;
     else if (id === 'f-note') F.note = t.value;
     else if (id === 'f-date') F.date = t.value;
   }
@@ -1153,6 +1223,10 @@ document.addEventListener('change', e => {
   if (F && (id === 'f-acc' || id === 'f-to')) {
     F[id === 'f-acc' ? 'accountId' : 'toAccountId'] = t.value || null;
     F.toTouched = false; syncToAmount(); drawTx();
+  }
+  if (F && id === 'f-expense-list') {
+    F.expenseListId = t.value;
+    $('#f-expense-list-name').closest('label').hidden = t.value !== NEW_EXPENSE_LIST;
   }
   if (F && id === 'f-date') F.date = t.value;
   if (AF && id === 'a-start') AF.startDate = t.value;
